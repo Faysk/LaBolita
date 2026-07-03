@@ -1,6 +1,8 @@
 import { z } from "zod";
 
 const EXPECTED_MATCHES = 104;
+const ESPN_TEAM_CODE_MATCH_TOLERANCE_MS = 3 * 60 * 60 * 1000;
+const ESPN_TIME_ONLY_MATCH_TOLERANCE_MS = 45 * 60 * 1000;
 
 const providerGameSchema = z.object({
   id: z.coerce.string(),
@@ -95,23 +97,27 @@ export function normalizeEspnFeed(
     const away = competition.competitors.find((item) => item.homeAway === "away");
     if (!home || !away) return [];
 
-    const candidates = schedule.filter(
+    const teamCodeMatches = schedule.filter(
+      (match) =>
+        match.homeTeamCode === home.team.abbreviation &&
+        match.awayTeamCode === away.team.abbreviation &&
+        Math.abs(
+          new Date(match.scheduledAt).getTime() - new Date(event.date).getTime(),
+        ) <=
+          ESPN_TEAM_CODE_MATCH_TOLERANCE_MS,
+    );
+    const timeOnlyMatches = schedule.filter(
       (match) =>
         Math.abs(
           new Date(match.scheduledAt).getTime() - new Date(event.date).getTime(),
         ) <=
-        45 * 60 * 1000,
-    );
-    const codeMatches = candidates.filter(
-      (match) =>
-        match.homeTeamCode === home.team.abbreviation &&
-        match.awayTeamCode === away.team.abbreviation,
+          ESPN_TIME_ONLY_MATCH_TOLERANCE_MS,
     );
     const match =
-      codeMatches.length === 1
-        ? codeMatches[0]
-        : candidates.length === 1
-          ? candidates[0]
+      teamCodeMatches.length === 1
+        ? teamCodeMatches[0]
+        : timeOnlyMatches.length === 1
+          ? timeOnlyMatches[0]
           : null;
     if (!match) return [];
 

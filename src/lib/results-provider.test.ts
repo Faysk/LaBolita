@@ -126,6 +126,50 @@ describe("normalizeEspnFeed", () => {
       },
     ]);
   });
+
+  it("maps ESPN matches by team codes when kickoff drifts by an hour", () => {
+    const schedule = Array.from({ length: 104 }, (_, index) => ({
+      providerMatchId: `worldcup26:${index + 1}`,
+      scheduledAt: new Date(Date.UTC(2026, 5, 11, 19 + index)).toISOString(),
+      homeTeamCode: `H${index}`,
+      awayTeamCode: `A${index}`,
+    }));
+    const events = schedule.map((match, index) => ({
+      date:
+        index === 78
+          ? new Date(new Date(match.scheduledAt).getTime() + 60 * 60 * 1000).toISOString()
+          : match.scheduledAt,
+      status: {
+        type: {
+          completed: false,
+          state: "pre",
+        },
+      },
+      competitions: [
+        {
+          competitors: [
+            {
+              homeAway: "home",
+              score: "0",
+              team: { abbreviation: match.homeTeamCode },
+            },
+            {
+              homeAway: "away",
+              score: "0",
+              team: { abbreviation: match.awayTeamCode },
+            },
+          ],
+        },
+      ],
+    }));
+
+    expect(normalizeEspnFeed({ events }, schedule)[78]).toEqual({
+      providerMatchId: "worldcup26:79",
+      status: "scheduled",
+      homeScore: null,
+      awayScore: null,
+    });
+  });
 });
 
 describe("assertCompleteObservationSet", () => {
