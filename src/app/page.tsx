@@ -91,6 +91,7 @@ export default async function HomePage() {
             initialCount={3}
             moreLabel="Ver mais jogos ao vivo"
             actionLabel="Abrir central ao vivo"
+            emptyLabel="Nenhum jogo ao vivo agora."
           />
         </section>
       ) : null}
@@ -117,6 +118,7 @@ export default async function HomePage() {
           href="/jogos"
           initialCount={3}
           moreLabel="Ver mais próximos jogos"
+          emptyLabel="Nenhum próximo jogo no momento."
         />
       </section>
 
