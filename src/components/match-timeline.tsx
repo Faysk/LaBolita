@@ -30,6 +30,7 @@ type MatchTimelineProps = {
   ariaLabel?: string;
   actionLabel?: string;
   actionMode?: "auto";
+  emptyLabel?: string;
 };
 
 export function MatchTimeline({
@@ -44,11 +45,12 @@ export function MatchTimeline({
   ariaLabel = "Jogos",
   actionLabel = "Ver agenda",
   actionMode,
+  emptyLabel = "Nenhum jogo para mostrar agora.",
 }: MatchTimelineProps) {
   if (matches.length === 0) {
     return (
       <p className="rounded-2xl border bg-surface-muted p-5 text-sm font-bold text-muted">
-        A agenda ainda não foi importada.
+        {emptyLabel}
       </p>
     );
   }
