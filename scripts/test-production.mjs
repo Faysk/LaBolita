@@ -17,6 +17,7 @@ const deploymentPollMs = parseDurationSeconds(
   process.env.SMOKE_DEPLOYMENT_POLL_SECONDS,
   10,
 ) * 1000;
+const navigationRetryAttempts = 4;
 const executablePath = await findBrowser();
 const browser = await chromium.launch({ executablePath, headless: true });
 const bypassSecret =
@@ -131,14 +132,21 @@ try {
 }
 
 async function gotoProductionPage(page, path) {
-  for (let attempt = 0; attempt < 2; attempt += 1) {
+  for (let attempt = 0; attempt < navigationRetryAttempts; attempt += 1) {
     try {
       return await page.goto(`${BASE_URL}${path}`, { waitUntil: "domcontentloaded" });
     } catch (error) {
-      if (!isRetriableNavigationError(error) || attempt === 1) {
+      if (!isRetriableNavigationError(error)) {
         throw error;
       }
       await page.waitForLoadState("domcontentloaded", { timeout: 5_000 }).catch(() => {});
+      if (new URL(page.url()).pathname === path) {
+        return null;
+      }
+      if (attempt === navigationRetryAttempts - 1) {
+        throw error;
+      }
+      await page.waitForTimeout(150 * (attempt + 1));
     }
   }
 }
