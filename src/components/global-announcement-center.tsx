@@ -93,8 +93,9 @@ export function GlobalAnnouncementCenter({
       aria-live={announcement.severity === "critical" ? "assertive" : "polite"}
       className="fixed inset-x-3 top-[18svh] z-[60] md:inset-x-auto md:left-1/2 md:top-1/2 md:w-[30rem] md:-translate-x-1/2 md:-translate-y-1/2"
     >
+      {isBrazilAnnouncement && <span className="global-announcement-orbit" />}
       <article
-        className={`global-announcement-shell relative overflow-hidden rounded-2xl border shadow-2xl shadow-brand/20 backdrop-blur-xl ${tone.shell}`}
+        className={`global-announcement-shell relative z-10 overflow-hidden rounded-2xl border shadow-2xl shadow-brand/20 backdrop-blur-xl ${tone.shell}`}
       >
         {isBrazilAnnouncement && <BrazilFlowSvg />}
         <div className="relative">
@@ -144,6 +145,7 @@ export function GlobalAnnouncementCenter({
                 {announcement.linkHref && (
                   <Link
                     href={announcement.linkHref}
+                    onClick={dismiss}
                     className={`interactive inline-flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-black shadow-sm ${tone.action}`}
                   >
                     {announcement.linkLabel ?? "Abrir"}
@@ -193,9 +195,15 @@ function readDismissedKeys(announcements: GlobalAnnouncementView[]) {
   return new Set(
     announcements
       .map((announcement) => dismissKey(announcement))
-      .filter((key) => {
+      .filter((key, index) => {
+        const announcement = announcements[index];
         try {
-          return window.localStorage.getItem(`${DISMISS_PREFIX}${key}`) === "1";
+          return (
+            window.localStorage.getItem(`${DISMISS_PREFIX}${key}`) === "1" ||
+            window.localStorage.getItem(
+              `${DISMISS_PREFIX}${announcement.id}:${announcement.updatedAt}`,
+            ) === "1"
+          );
         } catch {
           return false;
         }
@@ -204,7 +212,7 @@ function readDismissedKeys(announcements: GlobalAnnouncementView[]) {
 }
 
 function dismissKey(announcement: GlobalAnnouncementView) {
-  return `${announcement.id}:${announcement.updatedAt}`;
+  return announcement.id;
 }
 
 function safeFlagCode(code: string) {
