@@ -345,37 +345,53 @@ a {
 
 .global-announcement-orbit {
   position: absolute;
-  inset: -0.8rem;
+  left: 50%;
+  top: 50%;
   z-index: 0;
-  border-radius: 1.75rem;
+  width: max(185vw, 185vh);
+  height: max(185vw, 185vh);
+  border-radius: 9999px;
   background:
+    radial-gradient(
+      circle,
+      rgba(255, 223, 0, 0.2) 0 11%,
+      rgba(0, 156, 59, 0.12) 22%,
+      rgba(0, 39, 118, 0.1) 36%,
+      transparent 58%
+    ),
     conic-gradient(
       from 0deg,
-      rgba(255, 223, 0, 0.02),
-      rgba(255, 223, 0, 0.72),
-      rgba(0, 39, 118, 0.5),
-      rgba(255, 255, 255, 0.72),
-      rgba(0, 156, 59, 0.58),
-      rgba(255, 223, 0, 0.02)
+      transparent 0deg,
+      rgba(255, 223, 0, 0.46) 38deg,
+      rgba(0, 156, 59, 0.42) 82deg,
+      rgba(0, 39, 118, 0.34) 132deg,
+      rgba(255, 255, 255, 0.5) 172deg,
+      transparent 222deg,
+      rgba(0, 156, 59, 0.36) 282deg,
+      transparent 360deg
     );
-  filter: blur(12px);
-  opacity: 0.86;
+  filter: blur(38px) saturate(1.18);
+  opacity: 0.72;
   pointer-events: none;
+  rotate: 0deg;
+  scale: 1;
+  translate: -50% -50%;
   animation:
-    global-announcement-orbit-spin 5.2s linear infinite,
-    global-announcement-orbit-breathe 2.1s ease-in-out infinite;
+    global-announcement-orbit-spin 13s linear infinite,
+    global-announcement-orbit-breathe 3.4s ease-in-out infinite;
 }
 
 .global-announcement-orbit::after {
   position: absolute;
-  inset: 0.35rem;
-  border: 1px solid rgba(255, 223, 0, 0.54);
+  inset: 23%;
+  border: 2px solid rgba(255, 223, 0, 0.28);
   border-radius: inherit;
   box-shadow:
-    0 0 0 1px rgba(255, 255, 255, 0.22) inset,
-    0 0 28px rgba(255, 223, 0, 0.36);
+    0 0 0 1px rgba(255, 255, 255, 0.14) inset,
+    0 0 64px rgba(255, 223, 0, 0.24),
+    0 0 120px rgba(0, 156, 59, 0.16);
   content: "";
-  animation: global-announcement-orbit-ring 1.7s ease-in-out infinite;
+  animation: global-announcement-orbit-ring 2.6s ease-in-out infinite;
 }
 
 .global-announcement-brazil {
@@ -1200,20 +1216,20 @@ textarea:focus {
 
 @keyframes global-announcement-orbit-spin {
   to {
-    transform: rotate(1turn);
+    rotate: 1turn;
   }
 }
 
 @keyframes global-announcement-orbit-breathe {
   0%,
   100% {
-    opacity: 0.72;
-    scale: 0.985;
+    opacity: 0.6;
+    scale: 0.96;
   }
 
   50% {
-    opacity: 1;
-    scale: 1.025;
+    opacity: 0.82;
+    scale: 1.04;
   }
 }
 
