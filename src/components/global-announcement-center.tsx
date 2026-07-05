@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import {
   ArrowRight,
   CheckCircle2,
@@ -12,19 +12,33 @@ import {
   X,
 } from "lucide-react";
 import type { GlobalAnnouncementView } from "@/lib/data/admin-alerts";
+import {
+  filterDismissedGlobalAnnouncements,
+  GLOBAL_ANNOUNCEMENT_DISMISS_COOKIE,
+  GLOBAL_ANNOUNCEMENT_DISMISS_COOKIE_MAX_AGE,
+  GLOBAL_ANNOUNCEMENT_DISMISS_STORAGE_PREFIX,
+  globalAnnouncementDismissKey,
+  parseGlobalAnnouncementDismissCookie,
+  serializeGlobalAnnouncementDismissCookie,
+} from "@/lib/global-announcement-dismiss";
 
-const DISMISS_PREFIX = "labolita:global-announcement:";
 const REFRESH_INTERVAL_MS = 45_000;
+const EMPTY_DISMISSED_KEYS = new Set<string>();
 
 export function GlobalAnnouncementCenter({
   initialAnnouncements,
 }: {
   initialAnnouncements: GlobalAnnouncementView[];
 }) {
-  const [announcements, setAnnouncements] = useState(initialAnnouncements);
-  const [dismissedKeys, setDismissedKeys] = useState<Set<string>>(() =>
-    readDismissedKeys(initialAnnouncements),
+  const isMounted = useSyncExternalStore(
+    subscribeToHydrationStore,
+    getClientHydrationSnapshot,
+    getServerHydrationSnapshot,
   );
+  const [dismissedKeys, setDismissedKeys] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [announcements, setAnnouncements] = useState(initialAnnouncements);
 
   useEffect(() => {
     let active = true;
@@ -40,8 +54,14 @@ export function GlobalAnnouncementCenter({
         };
         if (!active) return;
         const nextAnnouncements = payload.announcements ?? [];
-        setAnnouncements(nextAnnouncements);
-        setDismissedKeys(readDismissedKeys(nextAnnouncements));
+        const nextDismissedKeys = readDismissedKeys(nextAnnouncements);
+        setDismissedKeys(nextDismissedKeys);
+        setAnnouncements(
+          filterDismissedGlobalAnnouncements(
+            nextAnnouncements,
+            nextDismissedKeys,
+          ),
+        );
       } catch {
         // O aviso global é complementar; falhas de rede não devem afetar a navegação.
       }
@@ -61,23 +81,35 @@ export function GlobalAnnouncementCenter({
   }, []);
 
   const visibleAnnouncements = useMemo(
-    () =>
-      announcements.filter(
-        (announcement) => !dismissedKeys.has(dismissKey(announcement)),
-      ),
-    [announcements, dismissedKeys],
+    () => {
+      const storedDismissedKeys = isMounted
+        ? readDismissedKeys(announcements)
+        : EMPTY_DISMISSED_KEYS;
+      return filterDismissedGlobalAnnouncements(
+        announcements,
+        new Set([...storedDismissedKeys, ...dismissedKeys]),
+      );
+    },
+    [announcements, dismissedKeys, isMounted],
   );
+  if (!isMounted) return null;
+
   const announcement = visibleAnnouncements[0];
   if (!announcement) return null;
 
   function dismiss() {
     const key = dismissKey(announcement);
-    try {
-      window.localStorage.setItem(`${DISMISS_PREFIX}${key}`, "1");
-    } catch {
-      // Alguns navegadores bloqueiam storage privado; manter o dismiss em memória.
-    }
-    setDismissedKeys((current) => new Set(current).add(key));
+    const nextDismissedKeys = new Set(dismissedKeys).add(key);
+    persistDismissedKey(key, nextDismissedKeys);
+    setDismissedKeys(nextDismissedKeys);
+    setAnnouncements((current) =>
+      current.filter((item) => dismissKey(item) !== key),
+    );
+  }
+
+  function rememberDismissal() {
+    const key = dismissKey(announcement);
+    persistDismissedKey(key, new Set(dismissedKeys).add(key));
   }
 
   const extraCount = visibleAnnouncements.length - 1;
@@ -91,11 +123,11 @@ export function GlobalAnnouncementCenter({
   return (
     <aside
       aria-live={announcement.severity === "critical" ? "assertive" : "polite"}
-      className="fixed inset-x-3 top-[18svh] z-[60] md:inset-x-auto md:left-1/2 md:top-1/2 md:w-[30rem] md:-translate-x-1/2 md:-translate-y-1/2"
+      className="pointer-events-none fixed inset-x-3 top-[18svh] z-[60] md:inset-x-auto md:left-1/2 md:top-1/2 md:w-[30rem] md:-translate-x-1/2 md:-translate-y-1/2"
     >
       {isBrazilAnnouncement && <span className="global-announcement-orbit" />}
       <article
-        className={`global-announcement-shell relative z-10 overflow-hidden rounded-2xl border shadow-2xl shadow-brand/20 backdrop-blur-xl ${tone.shell}`}
+        className={`global-announcement-shell pointer-events-auto relative z-10 overflow-hidden rounded-2xl border shadow-2xl shadow-brand/20 backdrop-blur-xl ${tone.shell}`}
       >
         {isBrazilAnnouncement && <BrazilFlowSvg />}
         <div className="relative">
@@ -129,6 +161,7 @@ export function GlobalAnnouncementCenter({
                 </div>
                 <button
                   type="button"
+                  onPointerDown={dismiss}
                   onClick={dismiss}
                   aria-label={`Dispensar comunicado ${announcement.title}`}
                   className={`interactive inline-flex size-8 shrink-0 items-center justify-center rounded-full border ${tone.dismiss}`}
@@ -145,6 +178,7 @@ export function GlobalAnnouncementCenter({
                 {announcement.linkHref && (
                   <Link
                     href={announcement.linkHref}
+                    onPointerDown={rememberDismissal}
                     onClick={dismiss}
                     className={`interactive inline-flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-black shadow-sm ${tone.action}`}
                   >
@@ -190,8 +224,24 @@ function BrazilFlowSvg() {
   );
 }
 
+function subscribeToHydrationStore() {
+  return () => {};
+}
+
+function getClientHydrationSnapshot() {
+  return true;
+}
+
+function getServerHydrationSnapshot() {
+  return false;
+}
+
 function readDismissedKeys(announcements: GlobalAnnouncementView[]) {
   if (typeof window === "undefined") return new Set<string>();
+  const dismissedCookieKeys = parseGlobalAnnouncementDismissCookie(
+    readDismissedCookieValue(),
+  );
+
   return new Set(
     announcements
       .map((announcement) => dismissKey(announcement))
@@ -199,20 +249,60 @@ function readDismissedKeys(announcements: GlobalAnnouncementView[]) {
         const announcement = announcements[index];
         try {
           return (
-            window.localStorage.getItem(`${DISMISS_PREFIX}${key}`) === "1" ||
+            dismissedCookieKeys.has(key) ||
             window.localStorage.getItem(
-              `${DISMISS_PREFIX}${announcement.id}:${announcement.updatedAt}`,
+              `${GLOBAL_ANNOUNCEMENT_DISMISS_STORAGE_PREFIX}${key}`,
+            ) === "1" ||
+            window.localStorage.getItem(
+              `${GLOBAL_ANNOUNCEMENT_DISMISS_STORAGE_PREFIX}${announcement.id}:${announcement.updatedAt}`,
             ) === "1"
           );
         } catch {
-          return false;
+          return dismissedCookieKeys.has(key);
         }
       }),
   );
 }
 
 function dismissKey(announcement: GlobalAnnouncementView) {
-  return announcement.id;
+  return globalAnnouncementDismissKey(announcement);
+}
+
+function persistDismissedKey(key: string, dismissedKeys: ReadonlySet<string>) {
+  try {
+    window.localStorage.setItem(
+      `${GLOBAL_ANNOUNCEMENT_DISMISS_STORAGE_PREFIX}${key}`,
+      "1",
+    );
+  } catch {
+    // Alguns navegadores bloqueiam storage privado; o cookie ainda cobre a navegação.
+  }
+
+  try {
+    const serializedKeys = serializeGlobalAnnouncementDismissCookie(
+      dismissedKeys,
+    );
+    const secureSuffix =
+      window.location.protocol === "https:" ? "; Secure" : "";
+    document.cookie = `${GLOBAL_ANNOUNCEMENT_DISMISS_COOKIE}=${encodeURIComponent(serializedKeys)}; Path=/; Max-Age=${GLOBAL_ANNOUNCEMENT_DISMISS_COOKIE_MAX_AGE}; SameSite=Lax${secureSuffix}`;
+  } catch {
+    // Se cookies também falharem, o estado em memória ainda remove o aviso da tela.
+  }
+}
+
+function readDismissedCookieValue() {
+  try {
+    const cookiePrefix = `${GLOBAL_ANNOUNCEMENT_DISMISS_COOKIE}=`;
+    return (
+      document.cookie
+        .split(";")
+        .map((cookie) => cookie.trim())
+        .find((cookie) => cookie.startsWith(cookiePrefix))
+        ?.slice(cookiePrefix.length) ?? null
+    );
+  } catch {
+    return null;
+  }
 }
 
 function safeFlagCode(code: string) {
