@@ -7,6 +7,8 @@ import {
   MobileNavigation,
 } from "@/components/app-navigation";
 import { Brand } from "@/components/brand";
+import { GlobalAnnouncementCenter } from "@/components/global-announcement-center";
+import { getGlobalAnnouncements } from "@/lib/data/admin-alerts";
 import { CURRENT_TERMS_VERSION } from "@/lib/legal";
 import { getOptionalUser } from "@/lib/supabase/auth";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
@@ -20,9 +22,13 @@ import {
 export async function AppShell({ children }: { children: ReactNode }) {
   const supabase = await createServerSupabaseClient();
   const user = supabase ? await getOptionalUser(supabase) : null;
-  const { data: profile, error: profileError } = user
-      ? await loadProfileForShell(supabase!, user.id)
-    : { data: null, error: null };
+  const [profileResult, globalAnnouncements] = await Promise.all([
+    user
+      ? loadProfileForShell(supabase!, user.id)
+      : { data: null, error: null },
+    getGlobalAnnouncements(),
+  ]);
+  const { data: profile, error: profileError } = profileResult;
   if (profileError && !isMissingProfileRow(profileError)) throw profileError;
   const demoMode = !supabase;
   const isAdmin = demoMode || Boolean(profile?.is_admin);
@@ -121,6 +127,7 @@ export async function AppShell({ children }: { children: ReactNode }) {
           </div>
         </div>
       </footer>
+      <GlobalAnnouncementCenter initialAnnouncements={globalAnnouncements} />
       <MobileNavigation />
     </>
   );

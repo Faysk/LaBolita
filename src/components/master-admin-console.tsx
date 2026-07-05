@@ -581,9 +581,11 @@ function AdminAlertComposer() {
   const [message, setMessage] = useState("");
   const [severity, setSeverity] = useState<"info" | "success" | "warning" | "critical">("info");
   const [audience, setAudience] = useState<"all" | "admins" | "pool_owners" | "specific_user">("all");
+  const [surface, setSurface] = useState<"dashboard" | "global" | "both">("both");
   const [targetUserId, setTargetUserId] = useState("");
   const [linkHref, setLinkHref] = useState("");
   const [linkLabel, setLinkLabel] = useState("");
+  const [flagCode, setFlagCode] = useState("br");
   const [expiresInHours, setExpiresInHours] = useState("72");
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
@@ -602,16 +604,19 @@ function AdminAlertComposer() {
       expiresInHours === "never"
         ? null
         : new Date(Date.now() + Number(expiresInHours) * 60 * 60 * 1000).toISOString();
+    const targetAudience = surface === "dashboard" ? audience : "all";
 
-    const { error: rpcError } = await supabase.rpc("create_admin_alert", {
+    const { error: rpcError } = await supabase.rpc("create_admin_announcement", {
       p_title: title,
       p_message: message,
       p_severity: severity,
-      p_audience: audience,
-      p_target_user_id: audience === "specific_user" ? targetUserId.trim() : null,
+      p_audience: targetAudience,
+      p_surface: surface,
+      p_target_user_id: targetAudience === "specific_user" ? targetUserId.trim() : null,
       p_link_href: linkHref.trim() || null,
       p_link_label: linkLabel.trim() || null,
       p_expires_at: expiresAt,
+      p_flag_code: surface === "dashboard" ? null : flagCode.trim() || null,
       p_reason: reason,
     });
 
@@ -623,6 +628,7 @@ function AdminAlertComposer() {
       setTargetUserId("");
       setLinkHref("");
       setLinkLabel("");
+      setFlagCode("br");
       setReason("");
       setSuccess("Aviso publicado.");
       navigator.vibrate?.(25);
@@ -631,15 +637,20 @@ function AdminAlertComposer() {
     setBusy(false);
   }
 
-  const targetMissing = audience === "specific_user" && targetUserId.trim().length < 30;
+  const globalSurface = surface !== "dashboard";
+  const effectiveAudience = globalSurface ? "all" : audience;
+  const targetMissing = effectiveAudience === "specific_user" && targetUserId.trim().length < 30;
   const invalidLink = linkHref.trim().length > 0 && !linkHref.trim().startsWith("/");
+  const invalidFlag =
+    globalSurface && flagCode.trim().length > 0 && !/^[a-z]{2}$/i.test(flagCode.trim());
   const disabled =
     busy ||
     title.trim().length < 3 ||
     message.trim().length < 3 ||
     reason.trim().length < 3 ||
     targetMissing ||
-    invalidLink;
+    invalidLink ||
+    invalidFlag;
 
   return (
     <form
@@ -656,7 +667,7 @@ function AdminAlertComposer() {
         </div>
       </div>
 
-      <div className="grid gap-2 md:grid-cols-2">
+      <div className="grid gap-2 md:grid-cols-[1fr_12rem]">
         <input
           value={title}
           onChange={(event) => setTitle(event.target.value)}
@@ -665,28 +676,51 @@ function AdminAlertComposer() {
           placeholder="Título do aviso"
           className="rounded-xl border-white/20 bg-white/10 px-3 py-2 text-sm font-bold text-white outline-none placeholder:text-white/45 focus:border-accent"
         />
-        <div className="grid grid-cols-2 gap-2">
-          <select
-            value={audience}
-            onChange={(event) => setAudience(event.target.value as typeof audience)}
-            className="rounded-xl border-white/20 bg-white/10 px-3 py-2 text-sm font-bold text-white outline-none focus:border-accent"
-          >
-            <option value="all">Todos</option>
-            <option value="admins">Admins</option>
-            <option value="pool_owners">Donos de bolão</option>
-            <option value="specific_user">Usuário</option>
-          </select>
-          <select
-            value={severity}
-            onChange={(event) => setSeverity(event.target.value as typeof severity)}
-            className="rounded-xl border-white/20 bg-white/10 px-3 py-2 text-sm font-bold text-white outline-none focus:border-accent"
-          >
-            <option value="info">Info</option>
-            <option value="success">Sucesso</option>
-            <option value="warning">Atenção</option>
-            <option value="critical">Crítico</option>
-          </select>
-        </div>
+        <select
+          value={surface}
+          onChange={(event) => {
+            const nextSurface = event.target.value as typeof surface;
+            setSurface(nextSurface);
+            if (nextSurface !== "dashboard") setAudience("all");
+          }}
+          className="rounded-xl border-white/20 bg-white/10 px-3 py-2 text-sm font-bold text-white outline-none focus:border-accent"
+        >
+          <option value="both">Global + painel</option>
+          <option value="global">Só popup global</option>
+          <option value="dashboard">Só painel</option>
+        </select>
+      </div>
+
+      <div className="grid grid-cols-2 gap-2 md:grid-cols-[1fr_1fr_6rem]">
+        <select
+          value={effectiveAudience}
+          onChange={(event) => setAudience(event.target.value as typeof audience)}
+          disabled={globalSurface}
+          className="rounded-xl border-white/20 bg-white/10 px-3 py-2 text-sm font-bold text-white outline-none focus:border-accent disabled:opacity-60"
+        >
+          <option value="all">Todos</option>
+          <option value="admins">Admins</option>
+          <option value="pool_owners">Donos de bolão</option>
+          <option value="specific_user">Usuário</option>
+        </select>
+        <select
+          value={severity}
+          onChange={(event) => setSeverity(event.target.value as typeof severity)}
+          className="rounded-xl border-white/20 bg-white/10 px-3 py-2 text-sm font-bold text-white outline-none focus:border-accent"
+        >
+          <option value="info">Info</option>
+          <option value="success">Sucesso</option>
+          <option value="warning">Atenção</option>
+          <option value="critical">Crítico</option>
+        </select>
+        <input
+          value={globalSurface ? flagCode : ""}
+          disabled={!globalSurface}
+          onChange={(event) => setFlagCode(event.target.value)}
+          maxLength={2}
+          placeholder="BR"
+          className="rounded-xl border-white/20 bg-white/10 px-3 py-2 text-sm font-bold uppercase text-white outline-none placeholder:text-white/45 focus:border-accent disabled:opacity-45"
+        />
       </div>
 
       <textarea
@@ -701,8 +735,8 @@ function AdminAlertComposer() {
 
       <div className="grid gap-2 md:grid-cols-[1fr_1fr_8rem]">
         <input
-          value={audience === "specific_user" ? targetUserId : ""}
-          disabled={audience !== "specific_user"}
+          value={effectiveAudience === "specific_user" ? targetUserId : ""}
+          disabled={effectiveAudience !== "specific_user"}
           onChange={(event) => setTargetUserId(event.target.value)}
           placeholder="ID do usuário específico"
           className="rounded-xl border-white/20 bg-white/10 px-3 py-2 text-sm font-bold text-white outline-none placeholder:text-white/45 focus:border-accent disabled:opacity-45"
@@ -750,6 +784,7 @@ function AdminAlertComposer() {
         </button>
       </div>
       {invalidLink && <p className="text-xs font-bold text-red-200">Use apenas caminhos internos iniciando com /.</p>}
+      {invalidFlag && <p className="text-xs font-bold text-red-200">Use código de país com 2 letras, ex.: BR.</p>}
       {error && <p className="text-xs font-bold text-red-200">{error}</p>}
       {success && <p className="text-xs font-bold text-emerald-100">{success}</p>}
     </form>
