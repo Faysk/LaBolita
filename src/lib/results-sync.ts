@@ -7,10 +7,7 @@ import {
 } from "@/lib/fifa-bracket-provider";
 import { providerObservationSyncDecision } from "@/lib/provider-sync-policy";
 import {
-  assertDatabaseMappingComplete,
-  normalizeEspnFeed,
-  normalizeWorldCupFeed,
-  type ProviderObservation,
+  loadResultsObservations,
   type ProviderScheduleMatch,
 } from "@/lib/results-provider";
 
@@ -20,7 +17,6 @@ const DEFAULT_FIFA_BRACKET_FEED_URL =
   "https://api.fifa.com/api/v3/seasonbracket/season/285023?language=en";
 const MAX_FEED_BYTES = 2_000_000;
 const MAX_BRACKET_FEED_BYTES = 4_000_000;
-const EARLY_STATUS_TOLERANCE_MS = 15 * 60 * 1000;
 const DATABASE_REQUEST_TIMEOUT_MS = 10_000;
 const DEFAULT_AUTO_FINALIZE_DELAY_MINUTES = 10;
 
@@ -83,19 +79,12 @@ export async function syncResultsFeed() {
   }));
   const { observations, source, fallbackUsed } = await loadObservations(feedUrl, schedule);
   const byProviderId = new Map(matches.map((match) => [match.provider_match_id, match]));
-  assertDatabaseMappingComplete(
-    observations,
-    matches.map((match) => match.provider_match_id),
-  );
   const matched = observations.filter((item) => byProviderId.has(item.providerMatchId));
 
   let ignoredRegressions = 0;
   const changed = matched.flatMap((observation) => {
     const match = byProviderId.get(observation.providerMatchId);
     if (!match) return [];
-    if (isUnsafeEarlyStatus(match, observation)) {
-      throw new Error(`Provider reported ${observation.status} before kickoff window.`);
-    }
     const decision = providerObservationSyncDecision(
       {
         status: match.status,
@@ -186,26 +175,12 @@ export async function recordResultsSyncFailure(error: unknown) {
 }
 
 async function loadObservations(feedUrl: string, schedule: ProviderScheduleMatch[]) {
-  try {
-    return {
-      observations: normalizeWorldCupFeed(await fetchJson(feedUrl, MAX_FEED_BYTES)),
-      source: "worldcup26",
-      fallbackUsed: false,
-    };
-  } catch (primaryError) {
-    const backupUrl = process.env.RESULTS_BACKUP_FEED_URL ?? DEFAULT_BACKUP_FEED_URL;
-    try {
-      return {
-        observations: normalizeEspnFeed(await fetchJson(backupUrl, MAX_FEED_BYTES), schedule),
-        source: "espn",
-        fallbackUsed: true,
-      };
-    } catch (backupError) {
-      throw new Error(
-        `Primary and backup results feeds failed: ${sanitizeError(primaryError)}; ${sanitizeError(backupError)}`,
-      );
-    }
-  }
+  const backupUrl = process.env.RESULTS_BACKUP_FEED_URL ?? DEFAULT_BACKUP_FEED_URL;
+  return loadResultsObservations({
+    loadPrimary: () => fetchJson(feedUrl, MAX_FEED_BYTES),
+    loadBackup: () => fetchJson(backupUrl, MAX_FEED_BYTES),
+    schedule,
+  });
 }
 
 async function syncOfficialBracketParticipants(
@@ -398,13 +373,6 @@ const fetchWithDatabaseTimeout: typeof fetch = (input, init) =>
       ? AbortSignal.any([init.signal, AbortSignal.timeout(DATABASE_REQUEST_TIMEOUT_MS)])
       : AbortSignal.timeout(DATABASE_REQUEST_TIMEOUT_MS),
   });
-
-function isUnsafeEarlyStatus(match: DatabaseMatch, observation: ProviderObservation) {
-  return (
-    observation.status !== "scheduled" &&
-    Date.now() + EARLY_STATUS_TOLERANCE_MS < new Date(match.scheduled_at).getTime()
-  );
-}
 
 async function recordSyncState(
   state: {
