@@ -3,6 +3,7 @@ import { z } from "zod";
 const EXPECTED_MATCHES = 104;
 const ESPN_TEAM_CODE_MATCH_TOLERANCE_MS = 3 * 60 * 60 * 1000;
 const ESPN_TIME_ONLY_MATCH_TOLERANCE_MS = 45 * 60 * 1000;
+const EARLY_STATUS_TOLERANCE_MS = 15 * 60 * 1000;
 
 const providerGameSchema = z.object({
   id: z.coerce.string(),
@@ -58,6 +59,44 @@ export type ProviderScheduleMatch = {
   homeTeamCode: string | null;
   awayTeamCode: string | null;
 };
+
+type ResultsObservationLoaders = {
+  loadPrimary: () => Promise<unknown>;
+  loadBackup: () => Promise<unknown>;
+  schedule: ProviderScheduleMatch[];
+  now?: number;
+};
+
+export async function loadResultsObservations({
+  loadPrimary,
+  loadBackup,
+  schedule,
+  now = Date.now(),
+}: ResultsObservationLoaders) {
+  try {
+    const observations = normalizeWorldCupFeed(await loadPrimary());
+    validateObservations(observations, schedule, now);
+    return {
+      observations,
+      source: "worldcup26" as const,
+      fallbackUsed: false,
+    };
+  } catch (primaryError) {
+    try {
+      const observations = normalizeEspnFeed(await loadBackup(), schedule);
+      validateObservations(observations, schedule, now);
+      return {
+        observations,
+        source: "espn" as const,
+        fallbackUsed: true,
+      };
+    } catch (backupError) {
+      throw new Error(
+        `Primary and backup results feeds failed: ${errorMessage(primaryError)}; ${errorMessage(backupError)}`,
+      );
+    }
+  }
+}
 
 export function normalizeWorldCupFeed(input: unknown): ProviderObservation[] {
   const feed = providerFeedSchema.parse(input);
@@ -181,6 +220,37 @@ export function assertDatabaseMappingComplete(
       `Provider matched ${matched.length} database matches; expected ${expectedMatches}.`,
     );
   }
+}
+
+function validateObservations(
+  observations: ProviderObservation[],
+  schedule: ProviderScheduleMatch[],
+  now: number,
+) {
+  assertDatabaseMappingComplete(
+    observations,
+    schedule.map((match) => match.providerMatchId),
+  );
+
+  const scheduleByProviderId = new Map(
+    schedule.map((match) => [match.providerMatchId, match]),
+  );
+  for (const observation of observations) {
+    if (observation.status === "scheduled") continue;
+
+    const match = scheduleByProviderId.get(observation.providerMatchId);
+    if (!match) continue;
+    const scheduledAt = new Date(match.scheduledAt).getTime();
+    if (now + EARLY_STATUS_TOLERANCE_MS >= scheduledAt) continue;
+
+    throw new Error(
+      `Provider ${observation.providerMatchId} reported ${observation.status} before kickoff window (scheduled ${match.scheduledAt}).`,
+    );
+  }
+}
+
+function errorMessage(error: unknown) {
+  return error instanceof Error ? error.message : "Unknown provider failure.";
 }
 
 function parseScore(value: string) {

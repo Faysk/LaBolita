@@ -1,7 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   assertCompleteObservationSet,
   assertDatabaseMappingComplete,
+  loadResultsObservations,
   normalizeEspnFeed,
   normalizeWorldCupFeed,
 } from "@/lib/results-provider";
@@ -24,6 +25,119 @@ function worldCupGames(
     ...override,
   }));
 }
+
+function providerSchedule() {
+  return Array.from({ length: 104 }, (_, index) => ({
+    providerMatchId: `worldcup26:${index + 1}`,
+    scheduledAt: new Date(Date.UTC(2026, 6, 12 + index, 21)).toISOString(),
+    homeTeamCode: `H${index}`,
+    awayTeamCode: `A${index}`,
+  }));
+}
+
+function espnEvents(schedule: ReturnType<typeof providerSchedule>) {
+  return schedule.map((match) => ({
+    date: match.scheduledAt,
+    status: {
+      type: {
+        completed: false,
+        state: "pre",
+      },
+    },
+    competitions: [
+      {
+        competitors: [
+          {
+            homeAway: "home",
+            score: "0",
+            team: { abbreviation: match.homeTeamCode },
+          },
+          {
+            homeAway: "away",
+            score: "0",
+            team: { abbreviation: match.awayTeamCode },
+          },
+        ],
+      },
+    ],
+  }));
+}
+
+describe("loadResultsObservations", () => {
+  it("keeps the primary feed when its statuses respect the schedule", async () => {
+    const schedule = providerSchedule();
+    const loadBackup = vi.fn();
+
+    const result = await loadResultsObservations({
+      loadPrimary: async () => ({ games: worldCupGames() }),
+      loadBackup,
+      schedule,
+      now: Date.UTC(2026, 6, 11, 13),
+    });
+
+    expect(result.source).toBe("worldcup26");
+    expect(result.fallbackUsed).toBe(false);
+    expect(loadBackup).not.toHaveBeenCalled();
+  });
+
+  it("accepts a live status inside the kickoff tolerance window", async () => {
+    const now = Date.UTC(2026, 6, 11, 13);
+    const schedule = providerSchedule();
+    schedule[98].scheduledAt = new Date(now + 10 * 60 * 1000).toISOString();
+    const games = worldCupGames();
+    games[98] = { ...games[98], time_elapsed: "live" };
+    const loadBackup = vi.fn();
+
+    const result = await loadResultsObservations({
+      loadPrimary: async () => ({ games }),
+      loadBackup,
+      schedule,
+      now,
+    });
+
+    expect(result.source).toBe("worldcup26");
+    expect(result.observations[98].status).toBe("live");
+    expect(loadBackup).not.toHaveBeenCalled();
+  });
+
+  it("falls back to ESPN when the primary feed reports a future match live", async () => {
+    const schedule = providerSchedule();
+    const games = worldCupGames();
+    games[98] = { ...games[98], time_elapsed: "live" };
+
+    const result = await loadResultsObservations({
+      loadPrimary: async () => ({ games }),
+      loadBackup: async () => ({ events: espnEvents(schedule) }),
+      schedule,
+      now: Date.UTC(2026, 6, 11, 13),
+    });
+
+    expect(result.source).toBe("espn");
+    expect(result.fallbackUsed).toBe(true);
+    expect(result.observations).toHaveLength(104);
+    expect(result.observations[98]).toMatchObject({
+      providerMatchId: "worldcup26:99",
+      status: "scheduled",
+    });
+  });
+
+  it("identifies the unsafe match when both feeds are inconsistent", async () => {
+    const schedule = providerSchedule();
+    const primaryGames = worldCupGames();
+    primaryGames[98] = { ...primaryGames[98], time_elapsed: "live" };
+    const backupEvents = espnEvents(schedule);
+    backupEvents[98].status.type.state = "in";
+
+    await expect(
+      loadResultsObservations({
+        loadPrimary: async () => ({ games: primaryGames }),
+        loadBackup: async () => ({ events: backupEvents }),
+        schedule,
+        now: Date.UTC(2026, 6, 11, 13),
+      }),
+    ).rejects.toThrow(/worldcup26:99 reported live before kickoff window/);
+  });
+});
 
 describe("normalizeWorldCupFeed", () => {
   it("does not expose zero scores before kickoff", () => {
